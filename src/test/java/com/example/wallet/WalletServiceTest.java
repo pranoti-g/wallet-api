@@ -1,5 +1,6 @@
 package com.example.wallet;
 
+import org.springframework.http.HttpStatus;
 import com.example.wallet.model.Account;
 import com.example.wallet.service.WalletService;
 import org.junit.jupiter.api.Test;
@@ -39,6 +40,68 @@ class WalletServiceTest {
 
         assertEquals(1_000L, walletService.getAccount(alice.getId()).getBalancePaise());
         assertEquals(0L, walletService.getAccount(bob.getId()).getBalancePaise());
+    }
+
+
+    @Test
+    void depositRejectsBalanceOverflow() {
+    Account alice = walletService.createAccount("Alice");
+
+    walletService.deposit(
+            alice.getId(), Long.MAX_VALUE, null);
+
+        ResponseStatusException exception = assertThrows(
+            ResponseStatusException.class,
+            () -> walletService.deposit(
+                    alice.getId(), 1L, null)
+        );
+
+        assertEquals(
+            HttpStatus.UNPROCESSABLE_ENTITY,
+            exception.getStatusCode()
+        );
+
+        assertEquals(
+            Long.MAX_VALUE,
+            walletService.getAccount(alice.getId())
+                    .getBalancePaise()
+        );
+    }
+
+
+    @Test
+    void transferRejectsReceiverBalanceOverflow() {
+        Account alice = walletService.createAccount("Alice");
+        Account bob = walletService.createAccount("Bob");
+
+        walletService.deposit(alice.getId(), 100L, null);
+        walletService.deposit(bob.getId(), Long.MAX_VALUE, null);
+
+        ResponseStatusException exception = assertThrows(
+            ResponseStatusException.class,
+            () -> walletService.transfer(
+                    alice.getId(),
+                    bob.getId(),
+                    1L,
+                    null)
+        );
+
+        assertEquals(
+            HttpStatus.UNPROCESSABLE_ENTITY,
+            exception.getStatusCode()
+        );
+
+        assertEquals(
+            100L,
+            walletService.getAccount(alice.getId())
+                    .getBalancePaise()
+        );
+
+        assertEquals(
+            Long.MAX_VALUE,
+            walletService.getAccount(bob.getId())
+                    .getBalancePaise()
+        );
     }
 
     @Test
