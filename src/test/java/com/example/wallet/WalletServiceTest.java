@@ -191,4 +191,113 @@ class WalletServiceTest {
         }
     }
 
+
+    @Test
+    void concurrentTransfersCannotOverspend()
+        throws Exception {
+
+        Account alice = walletService.createAccount("Alice");
+        Account bob = walletService.createAccount("Bob");
+        Account charlie = walletService.createAccount("Charlie");
+
+        walletService.deposit(alice.getId(), 1_000L, null);
+
+        ExecutorService pool =
+            Executors.newFixedThreadPool(2);
+
+        CountDownLatch startLatch = new CountDownLatch(1);
+
+        try {
+        Future<Boolean> first = pool.submit(() -> {
+            startLatch.await();
+
+            try {
+                walletService.transfer(
+                        alice.getId(),
+                        bob.getId(),
+                        800L,
+                        null);
+
+                return true;
+
+            } catch (ResponseStatusException e) {
+                assertEquals(
+                        HttpStatus.UNPROCESSABLE_ENTITY,
+                        e.getStatusCode());
+
+                assertEquals("Insufficient funds", e.getReason());
+
+                return false;
+            }
+        });
+
+        Future<Boolean> second = pool.submit(() -> {
+            startLatch.await();
+
+            try {
+                walletService.transfer(
+                        alice.getId(),
+                        charlie.getId(),
+                        800L,
+                        null);
+
+                return true;
+
+            } catch (ResponseStatusException e) {
+                assertEquals(
+                        HttpStatus.UNPROCESSABLE_ENTITY,
+                        e.getStatusCode());
+
+                assertEquals("Insufficient funds", e.getReason());
+
+                return false;
+            }
+        });
+
+            startLatch.countDown();
+
+            boolean firstSucceeded =
+                first.get(10, TimeUnit.SECONDS);
+
+            boolean secondSucceeded =
+                second.get(10, TimeUnit.SECONDS);
+
+            int successfulTransfers =
+                (firstSucceeded ? 1 : 0)
+                + (secondSucceeded ? 1 : 0);
+
+            assertEquals(1, successfulTransfers);
+
+            long aliceBalance = walletService
+                .getAccount(alice.getId())
+                .getBalancePaise();
+
+            long bobBalance = walletService
+                .getAccount(bob.getId())
+                .getBalancePaise();
+
+            long charlieBalance = walletService
+                .getAccount(charlie.getId())
+                .getBalancePaise();
+
+            assertEquals(200L, aliceBalance);
+
+            assertEquals(
+                firstSucceeded ? 800L : 0L,
+                bobBalance);
+
+            assertEquals(
+                secondSucceeded ? 800L : 0L,
+                charlieBalance);
+
+            assertEquals(
+                1_000L,
+                aliceBalance + bobBalance + charlieBalance);
+
+            } finally {
+            pool.shutdownNow();
+        }
+    }
+
+
 }
