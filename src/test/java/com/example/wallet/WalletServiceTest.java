@@ -9,6 +9,8 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.util.concurrent.*;
+import java.util.ArrayList;
+import java.util.List;
 import static org.junit.jupiter.api.Assertions.*;
 
 @SpringBootTest
@@ -119,38 +121,74 @@ class WalletServiceTest {
         assertEquals(2_000L, walletService.getAccount(bob.getId()).getBalancePaise());
     }
 
+    
     @Test
-    void concurrentTransfersPreserveTotalMoney() throws InterruptedException {
+    void concurrentTransfersPreserveTotalMoney()
+        throws Exception {
+
         Account a = walletService.createAccount("A");
         Account b = walletService.createAccount("B");
+
         walletService.deposit(a.getId(), 100_000L, null);
         walletService.deposit(b.getId(), 100_000L, null);
 
         int threads = 20;
-        ExecutorService pool = Executors.newFixedThreadPool(threads);
-        CountDownLatch startLatch = new CountDownLatch(1);
-        CountDownLatch doneLatch = new CountDownLatch(threads);
 
-        for (int i = 0; i < threads; i++) {
-            final boolean aToB = (i % 2 == 0);
-            pool.submit(() -> {
-                try {
-                    startLatch.await();
-                    if (aToB) walletService.transfer(a.getId(), b.getId(), 1_000L, null);
-                    else walletService.transfer(b.getId(), a.getId(), 1_000L, null);
-                } catch (Exception ignored) {
-                } finally {
-                    doneLatch.countDown();
+        ExecutorService pool =
+            Executors.newFixedThreadPool(threads);
+
+        CountDownLatch startLatch = new CountDownLatch(1);
+
+        List<Future<?>> futures = new ArrayList<>();
+
+        try {
+            for (int i = 0; i < threads; i++) {
+
+                final boolean aToB = (i % 2 == 0);
+
+                futures.add(pool.submit(() -> {
+
+                startLatch.await();
+
+                if (aToB) {
+                    walletService.transfer(
+                            a.getId(),
+                            b.getId(),
+                            1_000L,
+                            null);
+                } else {
+                    walletService.transfer(
+                            b.getId(),
+                            a.getId(),
+                            1_000L,
+                            null);
                 }
-            });
+
+                return null;
+            }));
         }
 
         startLatch.countDown();
-        doneLatch.await(10, TimeUnit.SECONDS);
-        pool.shutdown();
 
-        long finalA = walletService.getAccount(a.getId()).getBalancePaise();
-        long finalB = walletService.getAccount(b.getId()).getBalancePaise();
-        assertEquals(200_000L, finalA + finalB);
+        for (Future<?> future : futures) {
+            future.get(10, TimeUnit.SECONDS);
+        }
+
+        long finalA = walletService
+                .getAccount(a.getId())
+                .getBalancePaise();
+
+            long finalB = walletService
+                .getAccount(b.getId())
+                .getBalancePaise();
+
+            assertEquals(100_000L, finalA);
+            assertEquals(100_000L, finalB);
+            assertEquals(200_000L, finalA + finalB);
+
+        } finally {
+            pool.shutdownNow();
+        }
     }
+
 }
